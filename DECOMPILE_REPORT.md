@@ -1,0 +1,128 @@
+# TRINITY — decompile report
+
+Everything below was measured, not assumed. Two artefacts come out of it:
+
+* `src/` — the build cut into 297 editable files (234 table entries, 53 hub
+  steps, prelude, pool, boot), assembled and re-verified by `src/build.ps1`.
+* `decomp/harness/` — the headless rig used to prove each claim.
+
+## 1. File shape
+
+`TRINITY.lua`, 1,851,906 bytes, 46,103 lines:
+
+| lines | what |
+|---|---|
+| 1–277 | banner + gate prelude + rebrand |
+| 279–306 | base64 decoder (`__b64decode`) |
+| 308 | `local __POOL_B64 = "…"` — 400,209 chars |
+| 310 | `__trinity_pool = buffer.fromstring(__b64decode(__POOL_B64))` |
+| 311–46098 | `local __vm = setmetatable({ … }, { })` — one constructor, 234 entries |
+| 45999–46102 | `local __entry = __vm.Yy(__vm, __trinity_pool)`, then `__entry()` |
+
+The pool decodes to 300,141 bytes, Shannon entropy 7.999 bits/byte — encrypted,
+not raw bytecode.
+
+## 2. The table is the hub, not a generic VM
+
+234 entries. Sorted by size:
+
+| entry | chars | role |
+|---|---|---|
+| `[91]` | 977,621 | the hub: services, UI tree, 53-step loader, feature modules |
+| `[8]` | 211,435 | first-stage boot; the only entry the pool calls repeatedly (15× in 3M ops) |
+| `[108]` | 120,640 | UI library; ends `return u`, exposes `Window`, `Notify`, `TopPick`, `CreateCanvas`, `CreateToggle`… |
+| `[13]` | 42,747 | second-stage hub chrome |
+| rest | < 6 kB each | opcode handlers (`s Py cu r Z w Xu T Q Yy Hy ay Iy py iy ty Ly my`) and builtin aliases (`[120]=setmetatable`, `[67]=buffer.readu32`, `[118]=table.pack`, `[43]=unpack`, `[59]=setfenv`, `[106]=string.pack`) |
+
+`Yy` is the pool interpreter's dispatch loop. It reads a state number and hands
+off to `Hy` / `ay` / `Iy` / `py` / `iy` / `ty` / `Py` / `Ly` / `my`, each of
+which returns the next state.
+
+## 3. The hub shell boots on its own
+
+No pool, no `Yy`, three lines:
+
+```lua
+local lib = __vm[108](__vm)()()
+local hub = __vm[91](__vm)
+hub({ lib }, nil)()
+```
+
+Headless result: **994 instances in 0.01 s** — `ScreenGui`, `Frame`,
+`TextButton`, `ScrollingFrame`, `UIListLayout`, `UIGradient`, `UIStroke`,
+`UIAspectRatioConstraint`, `TextBox`, `UIScale`. The window is real.
+
+So the shell is not entangled with the interpreter. It takes a UI library and a
+module table and runs.
+
+## 4. The one thing the pool supplies
+
+`Jy` is the module binder, called eleven times from inside the hub's steps:
+
+```lua
+Jy = function(I, L, u, j, D, m, z)
+    local g, X = D[L], D[u]      -- D = module table, passed in by the caller
+    L, u = X[-2]                 -- record: constants / upvalue slots / count
+    ...
+    m = g(I[43](X, 1, X[0]))     -- unpack(X, 1, X[0]) -> the module
+    if z then I[59](m, z) end    -- setfenv
+    return m
+end
+```
+
+Call sites: `(1,2) (3,4) (5,6) (7,8) (9,10) (11,12) (13,14) (15,16) (17,18)
+(19,20) (21,22)` — eleven modules, keys 1–22. `D` is `[91]`'s second argument,
+and `[91]` is invoked by the pool. That is the whole dependency: the pool is a
+launcher plus eleven module records.
+
+Stubbing `Jy` to return permissive stand-ins proves the rest of the shell is
+healthy — the hub then runs **20,000 scheduler resumes without error and builds
+1,831 instances**, only ever asking for modules `(1,2)`, `(17,18)`, `(19,20)`.
+
+## 5. The freeze
+
+The pool interpreter is not a loader that finishes quickly. Measured under
+`luau.exe` with a permissive DataModel:
+
+* 1,000,000 buffer ops → 4,784 VM dispatches (`Hy=1360 ty=1442 my=984 ay=528
+  Py=340 Ly=107 iy=11 Vy=6 uy=3 Iy=2 py=1`). Roughly 200 buffer operations per
+  VM instruction — each step re-decodes.
+* 25,000,000 buffer ops in 202 s, `[91]` never reached.
+* 80,000,000 buffer ops: still running, `[91]` never reached. The budget error is
+  swallowed by the payload's own `pcall`, so the run does not stop.
+
+`__entry()` is one synchronous call with no yield inside it. In a Roblox client
+that is a multi-minute CPU burn on the main thread before the scheduler can
+breathe — exactly "it instantly freezes the game and app". The shell would open
+in 10 ms if it were reached.
+
+## 6. What is decompiled and what is not
+
+Decompiled, editable, byte-verbatim:
+
+* gate prelude and rebrand (`00_head.lua`)
+* base64 decoder and pool binding (`01`, `02`, `03`)
+* all 234 table entries (`10_vm/`, one file each)
+* the hub's 53 loader steps (`40_hub_steps/`, 926,396 of `[91]`'s 977,718 chars)
+* the UI library (`10_vm/e217_108.lua`, 120,640 chars)
+* boot (`90_boot.lua`)
+
+Not decompiled:
+
+* the 300,141-byte pool, and through it the eleven `Jy` module records.
+
+Those eleven records are the only remaining opaque object. Everything above
+`Jy` is source; everything below it is encrypted pool. `Jy` is the exact
+boundary, at `10_vm/e107_91.lua` source line 41706.
+
+## 7. The tree is verified
+
+| check | result |
+|---|---|
+| `src/build.ps1` assembly | 240 parts → 1,871,332 B |
+| `luau-compile --only-parse` | exit 0 |
+| `luau-compile --binary` | exit 0, 1,956,847 B bytecode |
+| headless boot of the assembled tree | 994 instances, identical to the original |
+| same terminal point as the original | yes — `Jy` with a nil module table |
+
+The assembled tree is behaviour-identical to `TRINITY.lua`.

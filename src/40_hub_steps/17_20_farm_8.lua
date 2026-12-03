@@ -1,0 +1,43 @@
+-- hub step 17  20_farm#8  (e107_91.lua line 9173, 2866 chars)
+S("20_farm#8", function() local o = { };
+                local U = Lu({ name = "Fuse", gap = 2, bad = { }, info = true });
+                o[69] = U;
+                local U = Xu["Auto Fuse Machine"];
+                local x = B("fuseTx", U:Text("Fuse Preview", "Fuse status unknown"));
+                o[73] = x;
+                local x, R, ju, zu = P(U, "Auto Fuse Machine", "fuse", false, nil, "Fuse 3 same pets into an egg, nonstop"), {["Lowest Rarity First"] = "Lowest rarity",["Highest Rarity First"] = "Highest rarity",["Most Copies First"] = "Most copies",["Lowest Value First"] = "Lowest value" }, D[25], D[25];
+                ju.fuseFirst = "Lowest rarity";
+                zu.fuseUse = "Lowest value first";
+                  U:Dropdown("Fuse Priority Mode", { "Lowest Rarity First", "Highest Rarity First", "Most Copies First", "Lowest Value First" }, "Lowest Rarity First", function(zu) local Tu = D[25];
+                  Tu.fuseFirst = R[zu] or "Lowest rarity";
+                end, false, nil, x);
+                  U:Dropdown("Pets To Use", { "Lowest To Highest", "Highest To Lowest" }, "Lowest To Highest", function(R) local zu = D[25];
+                  zu.fuseUse = R == "Highest To Lowest" and "Highest value first" or "Lowest value first";
+                end, false, nil, x);
+                local R, zu, Tu = { }, D[20];
+                o[71] = R;
+                Tu, o[71].rar = D[20], zu.maxRar(D[20].RNUM[6]);
+                ju = D[20];
+                  local R, zu, zu, Tu = ju.RNUM, D[20], D[20].RNUM, function(ju) local fu, pu = o[71], D[20];
+                  fu.rar = pu.maxRar(ju);
+                end;
+                U:Dropdown("Max Rarity to Fuse", R, zu[6], Tu, false, nil, x);
+                Tu = D[20];
+                  local function R(ju) local zu, fu = o[71], D[20];
+                  zu.sp = fu.names(ju);
+                end;
+                U:Dropdown("Specific Species to Fuse", Tu.eggList, { }, R, true, "Only fuse these species (empty = all)", x);
+                P(U, "Skip Mutated Pets", "fuseKeep", true, nil, nil, x);
+                P(U, "Eject Incomplete Slots", "fuseEject", true, nil, "Take out pets that can't make a set", x);
+                  local U = {["Lowest rarity"] = function(x) return - x.r * 1000 + #x;
+                  end,["Highest rarity"] = function(x) return x.r * 1000 + #x;
+                  end,["Most copies"] = function(x) return #x;
+                  end,["Lowest value"] = function(x) return - x.v;
+                end
+                };
+                o[72] = U;
+                  o[69].on = function() local U = D[25];
+                  return U.fuse or au("Farm");
+                end;
+                o[69].fn = I:Jy(21, 22, {[67] = D,[25] = D,[20] = D,[9] = D,[68] = D,[69] = o,[70] = D,[71] = o,[72] = o,[73] = o,[74] = D,[22] = D,[75] = D }, L, u, nil);
+              end)
