@@ -154,3 +154,44 @@ boundary, at `10_vm/e107_91.lua` source line 41706.
 | pool threads | 1 `coroutine.wrap`, 0 `coroutine.resume` |
 
 The assembled tree is behaviour-identical to `TRINITY.lua`.
+
+## 8. The interface
+
+`[108]` is the entire visual layer. `[91]` constructs every screen through it,
+so one file carries the look: window shell, tabs, sections, rows, toggles,
+sliders, dropdowns, inputs, buttons, notifications and the settings page.
+
+The re-skin is a palette and three structural additions, not a rewrite:
+
+| change | where | effect |
+|---|---|---|
+| palette | `e217_108.lua` lines 19–48 | one accent (`#4096FF`) replaces the red, four neutral surfaces replace black washes |
+| `UICorner` radius 8 | inside `au`, the instance factory | every surface is rounded, including widgets added later |
+| header mark | `u.Window` | accent tile with a `T` glyph at the left of the title strip |
+| active-tab bar | `vu` + `Au.Select` | 3 px accent strip, shown on the selected tab only |
+| section rule | `Mu.Section` | hairline under each section header |
+
+Measured by booting the library headless against a real instance model and
+dumping the built tree — 25 themed surfaces, 102 corners, the accent on the
+selected tab and nowhere else, zero library errors:
+
+```
+[E] rows=25 corners=102 tabs=2 lib errors=0
+[U] /proxy/Frame                          bg=#181A20  t=0.02
+[U] /proxy/Frame/Top                      bg=#1E2128  t=0.00
+[U] /proxy/Frame/Top/Color/Mark           bg=#4096FF  t=0.00
+[U] /proxy/Frame/SideButtons/Tab Farming/Main      bg=#4096FF  t=0.00
+[U] /proxy/Frame/SideButtons/Tab Farming/Main/Bar  bg=#4096FF  t=0.00
+[U] /proxy/Frame/SideButtons/Tab Player/Main       bg=#262930  t=0.00
+[U] /proxy/Frame/SideButtons/Tab Player/Main/Bar   bg=#4096FF  t=1.00
+[U] .../Select Method Farm/Main            bg=#262930  t=0.04
+[U] .../Ignore Attack Katakuri/Main/Switch bg=#464B56  t=0.00
+[U] .../Webhook URL/Main/Field             bg=#30343D  t=0.04
+```
+
+The status HUD inside `[91]` keeps its own green/amber/red: those are signals,
+not brand. Everything else inherits.
+
+`preview/trinity_ui.html` is the palette and metrics rendered for a browser —
+open it beside a client to compare.
+

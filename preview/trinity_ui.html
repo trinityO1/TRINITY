@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TRINITY — UI reference</title>
+<style>
+  :root{
+    --bg:#181A20; --head:#1E2128; --head-a:#262A33; --head-b:#1C1E25;
+    --row:#262930; --ctrl:#30343D; --stroke:#383D48;
+    --accent:#4096FF; --accent-2:#286ED2;
+    --text:#EEF1F7; --muted:#9AA3B2; --knob:#EBEEF5; --track:#464B56;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:
+      radial-gradient(1100px 620px at 18% -10%, #1d2f4d 0%, transparent 60%),
+      radial-gradient(900px 540px at 92% 110%, #241a33 0%, transparent 62%),
+      #0d0f13;
+    display:grid; place-items:center;
+    font:14px/1.45 "Inter","Segoe UI",system-ui,sans-serif;
+    color:var(--text);
+    padding:48px;
+  }
+  .win{
+    width:820px; height:540px; position:relative;
+    background:var(--bg);
+    border:1px solid var(--stroke);
+    border-radius:14px;
+    overflow:hidden;
+    box-shadow:0 40px 90px -20px rgba(0,0,0,.85), 0 0 0 1px rgba(255,255,255,.02) inset;
+    display:grid; grid-template-rows:66px 1fr;
+  }
+  /* header */
+  .top{
+    background:linear-gradient(180deg,var(--head-a),var(--head-b));
+    border-bottom:1px solid var(--stroke);
+    display:flex; align-items:center; padding:0 18px; gap:14px;
+  }
+  .mark{
+    width:34px; height:34px; border-radius:9px; flex:0 0 auto;
+    background:linear-gradient(160deg,#5AA8FF,var(--accent) 55%,var(--accent-2));
+    display:grid; place-items:center;
+    font-weight:800; font-size:19px; color:#fff;
+    box-shadow:0 6px 18px -6px rgba(64,150,255,.9);
+  }
+  .title{font-size:22px; font-weight:800; letter-spacing:.2px}
+  .title span{color:var(--muted); font-weight:600; font-size:12px; letter-spacing:1.6px; margin-left:10px; text-transform:uppercase}
+  .grow{flex:1}
+  .icobtn{
+    width:32px;height:32px;border-radius:9px; background:#3A3E48; border:1px solid var(--stroke);
+    display:grid;place-items:center; color:#D7DCE6; font-size:15px; cursor:pointer;
+  }
+  .icobtn:hover{background:#464B56}
+
+  /* body */
+  .body{display:grid; grid-template-columns:196px 1fr; min-height:0}
+  .side{
+    border-right:1px solid var(--stroke);
+    padding:14px 10px; display:flex; flex-direction:column; gap:6px;
+    background:#171920;
+  }
+  .search{
+    height:34px;border-radius:9px; background:var(--ctrl); border:1px solid var(--stroke);
+    display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--muted);
+    font-size:12.5px; margin-bottom:8px;
+  }
+  .search b{color:#C9D2E0;font-weight:600}
+  .tab{
+    position:relative; height:38px; border-radius:9px; background:transparent;
+    display:flex;align-items:center;padding:0 12px; color:#C3CBD8; font-weight:600; font-size:13px;
+    cursor:pointer;
+  }
+  .tab:hover{background:#22252D}
+  .tab.on{background:var(--row); color:#fff}
+  .tab.on::before{
+    content:""; position:absolute; left:-10px; top:7px; bottom:7px; width:3px;
+    background:var(--accent); border-radius:0 3px 3px 0;
+  }
+  .tab i{margin-left:auto;font-style:normal;font-size:11px;color:var(--muted)}
+
+  .page{padding:16px 18px; overflow:auto; display:flex;flex-direction:column;gap:14px}
+  .sec{}
+  .sechead{
+    display:flex;align-items:center;gap:8px;
+    font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1.1px;color:#8E98A8;
+    padding:2px 0 8px;
+  }
+  .sechead .chev{color:#6E7787}
+  .rule{height:1px;background:var(--stroke);opacity:.55;margin:0 0 10px}
+  .row{
+    height:44px; background:var(--row); border:1px solid var(--stroke); border-radius:9px;
+    display:flex; align-items:center; padding:0 12px; gap:12px; margin-bottom:8px;
+  }
+  .row:hover{border-color:#4A505D}
+  .row .lbl{font-size:13.5px;color:#E6EAF2;flex:1}
+  .row .sub{display:block;font-size:11.5px;color:var(--muted);margin-top:2px}
+
+  /* controls */
+  .dd{
+    min-width:150px;height:30px;border-radius:8px;background:var(--ctrl);border:1px solid var(--stroke);
+    display:flex;align-items:center;justify-content:space-between;padding:0 10px;font-size:12.5px;color:#DCE3EE;
+  }
+  .dd .car{color:#97A1B1;font-size:10px}
+  .sw{
+    width:42px;height:24px;border-radius:999px;background:var(--track);position:relative;flex:0 0 auto;
+    transition:background .16s ease;
+  }
+  .sw::after{
+    content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;
+    background:var(--knob); box-shadow:0 1px 3px rgba(0,0,0,.5); transition:left .16s ease;
+  }
+  .sw.on{background:var(--accent)}
+  .sw.on::after{left:21px}
+  .field{
+    width:186px;height:30px;border-radius:8px;background:var(--ctrl);border:1px solid var(--stroke);
+    display:flex;align-items:center;padding:0 10px;font-size:12.5px;color:#8B95A6;
+  }
+  .slider{width:190px;display:flex;align-items:center;gap:10px}
+  .track2{position:relative;flex:1;height:4px;border-radius:999px;background:var(--track)}
+  .track2 .fill{position:absolute;left:0;top:0;bottom:0;width:42%;background:var(--accent);border-radius:999px}
+  .track2 .knob{position:absolute;left:42%;top:50%;width:14px;height:14px;border-radius:50%;background:var(--knob);transform:translate(-50%,-50%);box-shadow:0 1px 4px rgba(0,0,0,.6)}
+  .val{font-size:12px;color:#C9D2E0;width:30px;text-align:right}
+  .btn{
+    height:30px;padding:0 16px;border-radius:8px;border:1px solid #4E9BFF;
+    background:linear-gradient(180deg,#58A6FF,var(--accent-2)); color:#fff; font-weight:700;font-size:12.5px;
+    cursor:pointer;
+  }
+  .btn:hover{filter:brightness(1.07)}
+  .cap{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);font-size:11.5px;color:#7C8698;letter-spacing:.4px}
+</style>
+</head>
+<body>
+<div class="win">
+  <div class="top">
+    <div class="mark">T</div>
+    <div class="title">TRINITY <span>Steal An Egg</span></div>
+    <div class="grow"></div>
+    <div class="icobtn">–</div>
+    <div class="icobtn">✕</div>
+  </div>
+
+  <div class="body">
+    <aside class="side">
+      <div class="search"><b>⌕</b> Filter features…</div>
+      <div class="tab on">Tab Farming <i>◂</i></div>
+      <div class="tab">Tab Player</div>
+      <div class="tab">Tab Visuals</div>
+      <div class="tab">Tab Settings</div>
+    </aside>
+
+    <main class="page">
+      <section class="sec">
+        <div class="sechead">▾ Setting</div>
+        <div class="rule"></div>
+
+        <div class="row">
+          <div class="lbl">Select Method Farm</div>
+          <div class="dd"><span>Level Farm</span><span class="car">▼</span></div>
+        </div>
+
+        <div class="row">
+          <div class="lbl">Ignore Attack Katakuri</div>
+          <div class="sw"></div>
+        </div>
+
+        <div class="row">
+          <div class="lbl">Hop Find Katakuri</div>
+          <div class="sw on"></div>
+        </div>
+
+        <div class="row">
+          <div class="lbl">Farm Distance</div>
+          <div class="slider">
+            <div class="track2"><div class="fill"></div><div class="knob"></div></div>
+            <div class="val">42</div>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="lbl">Webhook URL</div>
+          <div class="field">https://discord.com/api/…</div>
+        </div>
+
+        <div class="row">
+          <div class="lbl">Start Farm</div>
+          <button class="btn">Run</button>
+        </div>
+      </section>
+
+      <section class="sec">
+        <div class="sechead">▴ Combat</div>
+        <div class="rule"></div>
+        <div class="row">
+          <div class="lbl">Auto Attack<span class="sub">Fires when a target enters range</span></div>
+          <div class="sw on"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+<div class="cap">reference render — palette and metrics mirror <code>src/10_vm/e217_108.lua</code></div>
+</body>
+</html>

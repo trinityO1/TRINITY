@@ -156,3 +156,62 @@ the hub fills at the top of `[91]` (`D[1]` LocalPlayer, `D[20]` shared state,
 block near the start of `e107_91.lua` and is stable for the whole file. Entry
 keys are single letters because they were single letters in the build; renaming
 them is safe as long as `__vm.key` and the `I:key(` call sites change together.
+
+---
+
+## The theme
+
+The whole interface is one file: `10_vm/e217_108.lua`. Change it and every
+window, row, toggle, slider, dropdown, notification and settings page follows,
+because `[91]` builds all of them through this library and never sets a colour
+of its own except the status HUD.
+
+Palette, matched to `preview/trinity_ui.html`:
+
+| token | value | used for |
+|---|---|---|
+| window | `#181A20` | root frame |
+| header | `#1E2128` | title strip |
+| header gradient | `#262A33 → #1C1E25` | strip fill |
+| row | `#262930` | every setting row, tab base |
+| control | `#30343D` | dropdown, input, search bar |
+| stroke | `#383D48` | 1 px borders and section rules |
+| accent | `#4096FF` | selection, slider fill, header mark, active-tab bar |
+| accent gradient | `#5AA8FF → #286ED2` | selected tab, buttons |
+| knob | `#EBEEF5` | toggle thumb |
+| track | `#464B56` | toggle off-state |
+| warn | `#F5A524` | notification icon |
+
+Every surface gets `UICorner` radius 8 at the point of creation, so new widgets
+are rounded without touching their call sites. Rows are 85 % of the content
+width, controls are pinned to the right at 84.5 %, and the selected tab carries
+a 3 px accent bar — the same structure as the reference.
+
+Retheming is `src/../_tools/theme_ui*.py`. Those scripts are exact-match: a
+missing anchor aborts the run instead of half-applying, which is what keeps a
+120 KB decompiled file safe to edit.
+
+### What was verified
+
+The library was booted headless against a real instance model
+(`decomp/harness/stub_instance.lua`: parents, children, property signals,
+instant tweens) and the resulting tree dumped:
+
+```
+[E] rows=25 corners=102 tabs=2 lib errors=0
+[U] /proxy/Frame                          bg=#181A20  t=0.02
+[U] /proxy/Frame/Top                      bg=#1E2128  t=0.00
+[U] /proxy/Frame/Top/Color/Mark           bg=#4096FF  t=0.00
+[U] /proxy/Frame/SideButtons/Tab Farming/Main      bg=#4096FF  t=0.00
+[U] /proxy/Frame/SideButtons/Tab Farming/Main/Bar  bg=#4096FF  t=0.00
+[U] /proxy/Frame/SideButtons/Tab Player/Main       bg=#262930  t=0.00
+[U] /proxy/Frame/SideButtons/Tab Player/Main/Bar   bg=#4096FF  t=1.00
+[U] .../Select Method Farm/Main          bg=#262930  t=0.04
+[U] .../Ignore Attack Katakuri/Main/Switch bg=#464B56 t=0.00
+[U] .../Webhook URL/Main/Field            bg=#30343D  t=0.04
+```
+
+25 themed surfaces, 102 corners, selection accent on the active tab only, zero
+errors from the library. `preview/trinity_ui.html` is the same palette and
+metric set rendered for a browser.
+
