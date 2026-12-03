@@ -30170,7 +30170,7 @@ end;
         end;
       end;
     end);
-      S("50_system#1", function() local L, l, K = Xu.Server, queue_on_teleport or queueonteleport or syn and syn.queue_on_teleport or fluxus and fluxus.queue_on_teleport, "local ok, on = pcall(function() return game:GetService(\"TeleportService\"):GetTeleportSetting(\"__ChilliAutoLoadScriptEnabled\") end)\10if ok and on == true then\10  if not game:IsLoaded() then game.Loaded:Wait() end\10  loadstring(game:HttpGet(\"https://raw.githubusercontent.com/tienkhanh1/spicy/main/Chilli.lua\"))()\10end";
+      S("50_system#1", function() local L, l, K = Xu.Server, queue_on_teleport or queueonteleport or syn and syn.queue_on_teleport or fluxus and fluxus.queue_on_teleport, "local ok, on = pcall(function() return game:GetService(\"TeleportService\"):GetTeleportSetting(\"__ChilliAutoLoadScriptEnabled\") end)\10if ok and on == true then\10  if not game:IsLoaded() then game.Loaded:Wait() end\10  pcall(function() loadstring(game:HttpGet(\"https://raw.githubusercontent.com/trinityO1/TRINITY/main/TRINITY.lua\"))() end)\10end";
           local function h(N) pcall(function() a:SetTeleportSetting("__ChilliAutoLoadScriptEnabled", N == true);
         end);
           if N and l then

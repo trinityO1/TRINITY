@@ -196,12 +196,30 @@ is inside the finish chain, so everything after it — first-tab select,
 never opens, with nothing shown to the user. Both that read and `m.Tabs[1]`
 are guarded.
 
-### 8d. Harness: `UDim2.fromScale` returned a proxy
+### 8d. After a teleport the hub reloaded the upstream Chilli
 
-Not a payload bug, but it produced false failures in three suites. Functions
-written inside `stub_instance.lua`'s table constructor resolved `UDim2` through
-the sandbox env instead of the local, so `fromScale` returned a proxy and
-`Window:Show` died on `.X.Scale`. Declared first, assigned after.
+The queued reload was a literal:
+
+```
+loadstring(game:HttpGet("…/tienkhanh1/spicy/main/Chilli.lua"))()
+```
+
+A TRINITY user who used a hop feature landed in the next server running the
+original Chilli hub: two hubs, one ScreenGui, shared keybinds, one config
+folder. The URL now points at TRINITY's own `TRINITY.lua`, and the fetch is
+inside a `pcall` so a dead CDN leaves the player without a hub rather than an
+error on the teleport thread.
+
+### 8e. Harness: `UDim2.fromScale` returned a proxy, and Workspace had no methods
+
+Also not payload bugs, but they produced false failures. Functions written
+inside `stub_instance.lua`'s table constructor resolved `UDim2` through the
+sandbox env instead of the local, so `fromScale` returned a proxy and
+`Window:Show` died on `.X.Scale`. Declared first, assigned after. Workspace was
+a bare table, so `workspace:FindFirstChild` and `GetServerTimeNow` threw and two
+loader steps died. With both fixed the hub boots with **0 caught step errors**
+across all 53 steps.
+
 
 ## 9. Bug sweep, post-fix
 
