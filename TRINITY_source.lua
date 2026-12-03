@@ -119,22 +119,23 @@ do
                     }
                 end
 
-                local okWalk = pcall(function()
-                    for _, child in ipairs(root:GetChildren()) do
-                        consider(child)
-                        for _, grand in ipairs(child:GetChildren()) do
-                            consider(grand)
-                        end
+                -- Bounded walk. The previous version capped results at CAP but not
+                -- iterations: consider() returned early while the loops kept calling
+                -- GetChildren() on every child and grandchild, which stalled the
+                -- client on maps with thousands of instances. Both are capped now.
+                local budget = 4000
+                local function walk(container, depth)
+                    if pushed >= CAP or budget <= 0 or depth > 2 then return end
+                    local okKids, kids = pcall(function() return container:GetChildren() end)
+                    if not okKids or type(kids) ~= "table" then return end
+                    for _, obj in ipairs(kids) do
+                        if pushed >= CAP or budget <= 0 then return end
+                        budget = budget - 1
+                        consider(obj)
+                        walk(obj, depth + 1)
                     end
-                end)
-
-                if not okWalk then
-                    pcall(function()
-                        for _, d in ipairs(workspace:GetDescendants()) do
-                            consider(d)
-                        end
-                    end)
                 end
+                walk(root, 0)
 
                 return list
             end)
