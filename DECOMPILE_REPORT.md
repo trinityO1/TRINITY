@@ -145,13 +145,76 @@ boundary, at `10_vm/e107_91.lua` source line 41706.
 
 | check | result |
 |---|---|
-| `src/build.ps1` assembly | 240 parts → 1,878,655 B |
+| `src/build.ps1` assembly | 240 parts → 1,879,751 B |
 | `luau-compile --only-parse` | exit 0 |
-| `luau-compile --binary` | exit 0, 1,961,625 B bytecode |
+| `luau-compile --binary` | exit 0, 1,962,107 B bytecode |
 | headless boot of the assembled tree | 994 instances, identical to the original |
 | same terminal point as the original | yes — `Jy` with a nil module table |
 | sliced boot, 3,000,000 ops | 22.9 s vs 23.4 s flat, 2,315 slices, 24 aliases rebound |
 | pool threads | 1 `coroutine.wrap`, 0 `coroutine.resume` |
 
 The assembled tree is behaviour-identical to `TRINITY.lua`.
+
+## 8. Bugs found and fixed
+
+Every fix below was reproduced headlessly first, applied to `src/`, reassembled,
+and re-run. The output lines are the harness before and after.
+
+### 8a. `Window` with no `Game`
+
+```
+before  lib.Window({ Title = "TRINITY" })
+        attempt to concatenate string with nil
+after   builds; Game defaults to "Unknown"
+```
+
+`dirP = "ChilliLibrary/Games/" .. ru.Game` was unguarded. The hub always passes
+`Game`; a caller reusing the library does not. One-line crash on first call.
+
+### 8b. Slider with a missing or zero-width range
+
+```
+before  Slider("NoMax", 0, nil, 5)   Value=0  Min=0  Max=0    (5 ignored)
+        Slider("Same", 10, 10, 10)   Value=10 Min=10 Max=10   (cannot move)
+after   Slider("NoMax", 0, nil, 5)   Value=5  Min=0  Max=5
+        Slider("Same", 10, 10, 10)   Value=10 Min=10 Max=11
+```
+
+`math.clamp(value, min, nil)` and a `0/0` fill made the control dead with no
+error. The range is normalised before anything reads it.
+
+### 8c. `Window:Finish` dies when the Float toolbar is absent
+
+```
+before  lib.errs[1]  attempt to index nil with 'Value'
+after   lib.errs     0
+```
+
+`Finish` reads `m.sizeOpt`, which only exists once `Float()` has run. The read
+is inside the finish chain, so everything after it — first-tab select,
+`gui.Enabled = true`, `Show` on launch — never runs. The window is built and
+never opens, with nothing shown to the user. Both that read and `m.Tabs[1]`
+are guarded.
+
+### 8d. Harness: `UDim2.fromScale` returned a proxy
+
+Not a payload bug, but it produced false failures in three suites. Functions
+written inside `stub_instance.lua`'s table constructor resolved `UDim2` through
+the sandbox env instead of the local, so `fromScale` returned a proxy and
+`Window:Show` died on `.X.Scale`. Declared first, assigned after.
+
+## 9. Bug sweep, post-fix
+
+| suite | checks | result |
+|---|---|---|
+| widget construction | 16 | pass |
+| edge inputs (nil, empty, out-of-range, duplicate names) | 21 | pass |
+| widget behaviour (`Set` coercion, clamping, multi-select) | 23 | pass |
+| interface (collapse, search, tab switch, notify burst) | 13 | pass |
+| config (encode, save, list, load, apply, defaults) | 17 | pass |
+| `lib.errs` across all of the above | — | 0 |
+
+The config suite runs against an in-memory filesystem and a real JSON
+implementation, so save/load is proven on data, not on a no-op stub.
+
 

@@ -43,12 +43,15 @@ if type(buffer) ~= "table" then
     return
 end
 
-local BASE = tonumber(__genv.__TRINITY_SLICE) or 0.006
+-- Never hog more than about two frames, and never let a caller set a slice
+-- longer than that: __TRINITY_SLICE = 5 would stall for five seconds before the
+-- first check, which is the freeze again with extra steps.
+local CAP = 0.033
+local BASE = math.min(CAP, tonumber(__genv.__TRINITY_SLICE) or 0.006)
 if BASE <= 0 then
     __entry()
     return
 end
-local CAP = 0.033          -- never hog more than about two frames
 local GROW_EVERY = 10      -- seconds between doublings
 
 local clock = os.clock
@@ -65,7 +68,7 @@ local inside = 0           -- coroutine levels that a trampoline is driving
 -- that can be resumed.
 local outerThread = coroutine.running()
 local started = clock()
-local state = { slices = 0, state = "starting", started = started, rebound = 0 }
+local state = { slices = 0, state = "starting", started = started, rebound = 0, base = BASE }
 __genv.__TRINITY_POOL = state
 
 -- Which buffer functions actually cost time. create/fromstring/tostring/len are
@@ -191,17 +194,21 @@ if not __genv.__TRINITY_QUIET then
     pcall(function() warn("[TRINITY] loading — client stays responsive") end)
 end
 
--- task.spawn so the yields above are legal; the pool resumes every frame until
--- it hands back the hub.
-local spawnThread = (type(task) == "table" and type(task.spawn) == "function")
-    and task.spawn
-    or function(fn, ...)
-        local co = coroutine.create(fn)
-        coroutine.resume(co, ...)
-        return co
-    end
+-- task.spawn so the yields above are legal. Without it the slice cannot work:
+-- the old fallback started a coroutine and resumed it once, which parked the
+-- pool forever while the caller believed it was running. Run flat instead and
+-- say so, because a frozen client is worse than a slow one.
+local canSpawn = type(task) == "table" and type(task.spawn) == "function"
+if not canSpawn then
+    state.state = "flat"
+    state.reason = "no task.spawn"
+    __entry()
+    state.state = "done"
+    state.elapsed = clock() - started
+    return
+end
 
-spawnThread(function()
+task.spawn(function()
     local ok, err = pcall(__entry)
     state.state = ok and "done" or "error"
     state.err = ok and nil or tostring(err)

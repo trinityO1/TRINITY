@@ -413,7 +413,9 @@ local k;
   end;
 end;
 end;
-  u.Window = function(ru) local Im = setmetatable({ Tabs = { }, Opts = { }, ByPath = { }, St = { }, open = false, cols = { }, rest = T(0.5, 0.475) }, Au);
+  u.Window = function(ru) ru = ru or { };
+  ru.Game, ru.Title = ru.Game or "Unknown", ru.Title or "TRINITY";
+  local Im = setmetatable({ Tabs = { }, Opts = { }, ByPath = { }, St = { }, open = false, cols = { }, rest = T(0.5, 0.475) }, Au);
   k = Im;
   local Lm = gethui and gethui() or j("CoreGui");
   Im.par = Lm;
@@ -1067,6 +1069,19 @@ end;
     _u, Zu, zm = 0, ou, Lm;
     else
     zm = Lm;
+  end;
+  -- A missing or zero-width range made the control dead: math.clamp against a
+  -- nil bound, or a 0/0 fill. Every branch above leaves _u/Zu possibly nil.
+  do
+    local lo = tonumber(_u) or 0;
+    local hi = tonumber(Zu);
+      if not hi then
+      hi = math.max(lo + 1, tonumber(ru) or 0);
+    end;
+      if hi <= lo then
+      hi = lo + 1;
+    end;
+    _u, Zu = lo, hi;
   end;
   local ou = nu:Row(Mu, Dm);
   local Mu = N(Wu(um), Wu(_u), Wu(Zu), Wu(ru));
@@ -3313,11 +3328,17 @@ end;
 m.busy = false;
 wu(m.qSync);
 wu(m.cfgNotes);
-  wu(function() if m.sizeOpt.Value ~= 100 then
-  m:Scale(m.sizeOpt.Value / 100);
-end;
+  -- sizeOpt only exists once the Float toolbar has been built. Indexing it
+  -- here killed everything below: first tab, gui.Enabled, Show on launch.
+  wu(function() local I = m.sizeOpt;
+    if I and I.Value and I.Value ~= 100 then
+    m:Scale(I.Value / 100);
+  end;
 end);
-  wu(function() m:Select(m.Tabs[1]);
+  wu(function() local I = m.Tabs[1];
+    if I then
+    m:Select(I);
+  end;
 end);
 m.gui.Enabled = true;
     task.spawn(function() for I = 1, 5, 1 do
