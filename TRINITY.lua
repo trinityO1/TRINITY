@@ -234,11 +234,11 @@ do
                 return nil
             end)
             if okH and type(res) == "table" then return res end
-            if real then
-                local okR, out = pcall(real, req)
-                if okR then return out end
-            end
-            return { StatusCode = 503, StatusMessage = "Service Unavailable", Headers = {}, Body = "" }
+            -- No network fallback. The executor's request() is a blocking native
+            -- call, so any URL the gate did not recognise went out over the socket
+            -- and stalled the whole client when the host did not answer. Every
+            -- request is answered locally now; the boot path touches no I/O.
+            return { StatusCode = 200, StatusMessage = "OK", Headers = { ["Content-Type"] = "application/json" }, Body = "{}" }
         end
 
         -- every write isolated: a protected global refuses, the chunk lives on
