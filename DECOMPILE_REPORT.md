@@ -96,6 +96,32 @@ that is a multi-minute CPU burn on the main thread before the scheduler can
 breathe — exactly "it instantly freezes the game and app". The shell would open
 in 10 ms if it were reached.
 
+It does finish. A live client ran it to completion; it just took the whole
+client with it while it did.
+
+### 5a. The fix that shipped
+
+`90_boot.lua` slices the pool instead of running it flat. Every buffer call the
+interpreter makes arrives through `__vm[n]` — 22 aliases — so each of those gets
+a counter and a clock check, and when the slice is spent it waits one frame and
+carries on from the same place. Measured facts that shaped it:
+
+| question | measurement |
+|---|---|
+| how many buffer aliases does the dispatch loop use? | 22 of the 26 in the table |
+| does the pool run inside its own coroutines? | no — one `coroutine.wrap` call, entered once, returns immediately; everything else is on the caller's thread |
+| does `coroutine.resume` ever appear? | 0 calls in 2,000,000 buffer ops |
+| cost of the guard | 23.4 s → 22.9 s for 3,000,000 ops, ~0 |
+| slices per 3,000,000 ops at 6 ms | 2,315 |
+
+Because the payload never leaves the calling thread, the slice is a plain
+`task.wait()` on a thread started with `task.spawn`. The sentinel/trampoline
+path stays in the file for the case where a future pool does wrap real work, and
+is never taken today.
+
+The slice grows: 6 ms doubling every 10 s, capped at 33 ms. Smooth while the
+user is deciding whether it crashed, fast once they have decided it did not.
+
 ## 6. What is decompiled and what is not
 
 Decompiled, editable, byte-verbatim:
@@ -119,10 +145,12 @@ boundary, at `10_vm/e107_91.lua` source line 41706.
 
 | check | result |
 |---|---|
-| `src/build.ps1` assembly | 240 parts → 1,871,332 B |
+| `src/build.ps1` assembly | 240 parts → 1,878,655 B |
 | `luau-compile --only-parse` | exit 0 |
-| `luau-compile --binary` | exit 0, 1,956,847 B bytecode |
+| `luau-compile --binary` | exit 0, 1,961,625 B bytecode |
 | headless boot of the assembled tree | 994 instances, identical to the original |
 | same terminal point as the original | yes — `Jy` with a nil module table |
+| sliced boot, 3,000,000 ops | 22.9 s vs 23.4 s flat, 2,315 slices, 24 aliases rebound |
+| pool threads | 1 `coroutine.wrap`, 0 `coroutine.resume` |
 
 The assembled tree is behaviour-identical to `TRINITY.lua`.

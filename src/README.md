@@ -27,11 +27,34 @@ constructs the same 994 GUI instances and stops at the same place.
 | `03_pool_bind.lua` | `__trinity_pool = buffer.fromstring(__b64decode(__POOL_B64))` |
 | `04_vm_table.lua` | `local __vm = setmetatable({ }, { })` |
 | `10_vm/e000…e233` | one file per table entry, in constructor order |
-| `90_boot.lua` | `__entry = __vm.Yy(__vm, __trinity_pool)` and the call |
+| `90_boot.lua` | the sliced boot: `__vm.Yy(__vm, __trinity_pool)` under a frame budget |
 
 `10_vm` filenames are `e<index>_<key>.lua`, zero-padded, so a plain filename
 sort is the original constructor order. Each file is `__vm.key = <value>` or
 `__vm[n] = <value>` with the value copied verbatim from the build.
+
+### The boot, and why it is not four lines
+
+The pool is one synchronous call. Left alone it owns the client's only thread
+for minutes, which is the freeze. `90_boot.lua` rebinds the 22 buffer functions
+the interpreter reaches through `__vm` and wraps each in a counter plus a clock
+check; when a slice runs out it waits a frame and continues. Same buffer, same
+order, same result.
+
+The slice starts at 6 ms and doubles every 10 s up to 33 ms, so the first
+seconds — when a stall reads as a crash — stay smooth, and a long decode still
+finishes in minutes rather than tens of minutes.
+
+| knob | default | effect |
+|---|---|---|
+| `__TRINITY_SLICE` | `0.006` | starting seconds of work per frame |
+| `__TRINITY_NO_YIELD` | unset | run the pool flat, the pre-fix behaviour |
+| `__TRINITY_QUIET` | unset | suppress the two `warn` lines |
+| `__TRINITY_POOL` | set by the boot | `{slices, rebound, state, elapsed}` |
+
+Measured headless: 3,000,000 buffer operations take 22.9 s sliced against 23.4 s
+flat — the clock checks cost about 2%. The slicing itself is free when the wait
+is a no-op and costs one frame per slice in a client.
 
 `40_hub_steps/` is a read-only split of `10_vm/e107_91.lua` at its 53
 `S("name#n", function() … end)` boundaries. Those files are complete statements
