@@ -46689,7 +46689,8 @@ local yieldOnce =
     or function() end
 
 local SENTINEL = {}        -- private, so the pool can never yield it by accident
-local inside = 0           -- coroutine levels that a trampoline is driving-- A trampoline can leave `inside` above zero if the payload errors out of it
+local inside = 0           -- coroutine levels that a trampoline is driving
+-- A trampoline can leave `inside` above zero if the payload errors out of it
 -- (the error propagates past the decrement). So the sentinel is only ever
 -- yielded away from this thread; on it, the plain frame wait is the only thing
 -- that can be resumed.
