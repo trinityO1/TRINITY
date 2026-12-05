@@ -46718,13 +46718,43 @@ if type(buffer) ~= "table" then
     return
 end
 
+-- Default path: exactly the shape the original blob used. Call Yy, call what it
+-- returns, one pass, no rebinding, no coroutine, no yielding. If this does not
+-- work, the fault is not in the boot and never was - it is upstream in the gate
+-- or the pool bind, and every slice fix so far has been chasing a ghost.
+--
+-- The sliced path is opt-in for exactly that reason:
+--   getgenv().__TRINITY_SLICE_ENABLE = true
+if not (__genv and __genv.__TRINITY_SLICE_ENABLE) then
+    say("[TRINITY] decoding pool - one pass, the client stops answering until it is done")
+    state.state = "running"
+    local ok, err = pcall(function()
+        local entry = __vm.Yy(__vm, __trinity_pool)
+        if type(entry) == "function" then
+            return entry()
+        end
+        error("__vm.Yy returned " .. type(entry) .. ", not a function")
+    end)
+    state.elapsed = clock() - started
+    if ok then
+        state.state = "done"
+        state.err = nil
+        say(string.format("[TRINITY] pool done in %.1fs (one pass)", state.elapsed))
+    else
+        state.state = "error"
+        state.err = tostring(err)
+        say("[TRINITY] pool failed: " .. tostring(err))
+    end
+    return
+end
+
 -- Never hog more than about two frames, and never let a caller set a slice
 -- longer than that: __TRINITY_SLICE = 5 would stall for five seconds before the
 -- first check, which is the freeze again with extra steps.
 local CAP = 0.033
 local BASE = math.min(CAP, tonumber(__genv and __genv.__TRINITY_SLICE) or 0.006)
 local GROW_EVERY = 10      -- seconds between doublings
-local flat = (__genv and __genv.__TRINITY_NO_YIELD) and true or (BASE <= 0)
+local flat = BASE <= 0
 state.base = BASE
 
 -- Which buffer functions actually cost time. create/fromstring/tostring/len are
