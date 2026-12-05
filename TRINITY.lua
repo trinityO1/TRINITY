@@ -46624,26 +46624,27 @@ end
 
 -- 90_boot.lua - hand the table to the interpreter with the pool (lines 46099-46102)
 --
--- The pool is one synchronous call that runs for minutes with no yield inside
--- it. That is the freeze: the client is single-threaded and nothing hands the
--- scheduler back, so the game cannot render until the interpreter finishes.
+-- The pool is one synchronous call. Measured on the real build: about 8 seconds
+-- per million buffer operations, and the run is tens of millions of ops, so a
+-- flat start freezes the client for minutes. That is the freeze.
 --
--- Measured: over 2,000,000 buffer operations the pool enters exactly one
--- coroutine (a single coroutine.wrap call) and never resumes anything else, so
--- the whole program runs inside it. Yielding on the outer thread therefore does
--- nothing; the yield has to happen inside that coroutine and be caught.
+-- Slicing used to fail with "thread is not yieldable" and take the whole load
+-- down with it. The cause was structural: the pool enters one coroutine of its
+-- own (a single coroutine.wrap call) and runs everything inside it, so a yield
+-- from the guard landed on a thread whose resumer is the wrap trampoline. The
+-- client refuses that yield.
 --
--- So each wrapped coroutine gets a trampoline: the guard yields a unique
--- sentinel table, the trampoline sees it, waits one frame, and resumes the same
--- coroutine. The pool never learns it was interrupted.
+-- So the pool's coroutine is flattened. coroutine.wrap(fn) becomes fn, and the
+-- entire program runs on one coroutine this file owns and resumes itself. Every
+-- yield then lands somewhere that is allowed to yield, and the sentinel
+-- trampoline is no longer needed.
 --
--- The slice grows. Early on it is small enough that the frame stays smooth,
--- because that is when a stall feels like a crash. If the pool is still going
--- after twenty seconds the slice doubles every ten seconds up to a cap, so a
--- long load finishes in minutes rather than an hour.
+-- Slicing is still an optimisation, never a requirement. Every yield is pcall'd:
+-- the first refusal switches slicing off for good and the pool finishes flat.
+-- Slow beats dead.
 --
 --   __TRINITY_SLICE = 0.006   -- starting seconds of work per frame
---   __TRINITY_NO_YIELD = true -- run the pool flat, the old behaviour
+--   __TRINITY_NO_YIELD = true -- run the pool flat, no slicing at all
 local __entry = __vm.Yy(__vm, __trinity_pool)
 if type(__entry) ~= "function" then
     return
@@ -46683,18 +46684,14 @@ local function say(msg)
     pcall(function() if type(print) == "function" then print(msg) end end)
     pcall(function() if type(warn) == "function" then warn(msg) end end)
 end
+
 local yieldOnce =
     (type(task) == "table" and type(task.wait) == "function" and function() task.wait() end)
     or (type(wait) == "function" and function() wait(0) end)
     or function() end
 
-local SENTINEL = {}        -- private, so the pool can never yield it by accident
-local inside = 0           -- coroutine levels that a trampoline is driving
--- A trampoline can leave `inside` above zero if the payload errors out of it
--- (the error propagates past the decrement). So the sentinel is only ever
--- yielded away from this thread; on it, the plain frame wait is the only thing
--- that can be resumed.
-local outerThread = coroutine.running()
+local SENTINEL = {}        -- private; the pool can never yield it by accident
+local slicing = true       -- flipped off for good the first time a yield is refused
 local started = clock()
 local state = { slices = 0, state = "starting", started = started, rebound = 0, base = BASE }
 __genv.__TRINITY_POOL = state
@@ -46712,33 +46709,6 @@ local HOT = {
 local counter, last = 0, clock()
 local CHUNK = 256          -- clock() is not free; check it once per 256 calls
 
--- Slicing is an optimisation, never a requirement. On an executor where this
--- thread cannot yield, coroutine.yield raises "thread is not yieldable" and the
--- old code let that propagate out of the pool, so the whole hub died with
--- "pool failed". Every yield is guarded now: the first refusal switches slicing
--- off for good and the pool finishes flat. Slow beats dead.
-local slicing = true
-
-local function sliceOut()
-    if not slicing then return false end
-    local ok
-    if inside > 0 and coroutine.running() ~= outerThread then
-        state.sent = (state.sent or 0) + 1
-        ok = pcall(coroutine.yield, SENTINEL)
-    else
-        state.plain = (state.plain or 0) + 1
-        ok = pcall(yieldOnce)
-    end
-    if not ok then
-        slicing = false
-        inside = 0
-        state.noslice = true
-        state.reason = "thread is not yieldable - running flat"
-        return false
-    end
-    return true
-end
-
 local function guard(fn)
     return function(...)
         if not slicing then return fn(...) end
@@ -46754,11 +46724,13 @@ local function guard(fn)
             if now - last >= target then
                 last = now
                 state.slices = state.slices + 1
-                -- The pool runs on this thread (measured: its one coroutine is
-                -- entered once and returns immediately), so the plain frame
-                -- wait is what resumes it. The sentinel path exists only for
-                -- the case where it ever does wrap real work.
-                sliceOut()
+                -- Yielding from a buffer op is what hands the frame back. If the
+                -- client refuses it, stop trying: the pool carries on flat.
+                if not pcall(coroutine.yield, SENTINEL) then
+                    slicing = false
+                    state.noslice = true
+                    state.reason = "thread is not yieldable - running flat"
+                end
             end
         end
         return fn(...)
@@ -46790,40 +46762,20 @@ for key, value in pairs(__vm) do
 end
 
 -- coroutine is a readonly library in Luau, so it cannot be patched in place.
--- The pool binds both functions into __vm at construction time, and that is the
--- path its calls actually take.
+-- The pool binds both into __vm at construction time; those bindings are what
+-- its calls actually reach.
+--
+-- wrap is flattened: the pool's single wrapped coroutine becomes a plain
+-- function call, so the whole program runs on the coroutine this file drives.
+-- Measured before flattening: one wrap, entered once, never resumed again.
 local origResume, origWrap = coroutine.resume, coroutine.wrap
 
-local function driveWrap(inner)
-    return function(...)
-        local prev = inside
-        inside = prev + 1
-        local a, b, c, d = inner(...)
-        while a == SENTINEL do
-            -- If the frame cannot be handed back, resume straight away: the
-            -- pool continues flat instead of dying on the sentinel.
-            sliceOut()
-            a, b, c, d = inner()
-        end
-        inside = prev
-        return a, b, c, d
-    end
+local function newWrap(fn)
+    return fn
 end
 
-local newWrap = function(fn)
-    return driveWrap(origWrap(fn))
-end
-
-local newResume = function(co, ...)
-    local prev = inside
-    inside = prev + 1
-    local ok, a, b, c = origResume(co, ...)
-    while ok == true and a == SENTINEL do
-        sliceOut()
-        ok, a, b, c = origResume(co)
-    end
-    inside = prev
-    return ok, a, b, c
+local function newResume(co, ...)
+    return origResume(co, ...)
 end
 
 for key, value in pairs(__vm) do
@@ -46846,10 +46798,9 @@ if not __genv.__TRINITY_QUIET then
     say("[TRINITY] loading - client stays responsive")
 end
 
--- task.spawn so the yields above are legal. Without it the slice cannot work:
--- the old fallback started a coroutine and resumed it once, which parked the
--- pool forever while the caller believed it was running. Run flat instead and
--- say so, because a frozen client is worse than a slow one.
+-- task.spawn so the yields above are legal. Without it the slice cannot work.
+-- The old fallback started a coroutine and resumed it once, which parked the
+-- pool forever while the caller believed it was running.
 local canSpawn = type(task) == "table" and type(task.spawn) == "function"
 if not canSpawn then
     state.state = "flat"
@@ -46861,7 +46812,24 @@ if not canSpawn then
 end
 
 task.spawn(function()
-    local ok, res = pcall(__entry)
+    local co = coroutine.create(__entry)
+    local ok, res = true, nil
+
+    while true do
+        ok, res = coroutine.resume(co)
+        if not ok then break end
+        if coroutine.status(co) == "dead" then break end
+        if slicing then
+            -- The frame wait happens here, on the thread task.spawn gave us,
+            -- never inside the pool.
+            if not pcall(yieldOnce) then
+                slicing = false
+                state.noslice = true
+                state.reason = "frame wait refused - running flat"
+            end
+        end
+    end
+
     -- `ok and nil or tostring(res)` used to put the pool's return value into
     -- state.err on success, so a healthy load reported an error.
     if ok then
