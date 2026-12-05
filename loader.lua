@@ -149,6 +149,7 @@ local state = genv.__TRINITY_POOL
 if type(state) == "table" then
     say("pool     : state=", tostring(state.state), " slices=", tostring(state.slices),
         " elapsed=", tostring(state.elapsed))
+    if state.refused then say("pool cut :", tostring(state.refused), "yield refusals recovered") end
     if state.err then say("pool err :", tostring(state.err)) end
     if state.reason then say("pool why :", tostring(state.reason)) end
     if state.noslice then

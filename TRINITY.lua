@@ -46624,60 +46624,37 @@ end
 
 -- 90_boot.lua - hand the table to the interpreter with the pool (lines 46099-46102)
 --
--- The pool is one synchronous call. Measured on the real build: about 8 seconds
--- per million buffer operations, and the run is tens of millions of ops, so a
--- flat start freezes the client for minutes. That is the freeze.
+-- The pool is one long synchronous run and the work is tens of millions of
+-- buffer operations, so a flat start freezes the client. It has to be sliced.
 --
--- Slicing used to fail with "thread is not yieldable" and take the whole load
--- down with it. The cause was structural: the pool enters one coroutine of its
--- own (a single coroutine.wrap call) and runs everything inside it, so a yield
--- from the guard landed on a thread whose resumer is the wrap trampoline. The
--- client refuses that yield.
+-- Slicing failed four times, each for a different reason:
 --
--- So the pool's coroutine is flattened. coroutine.wrap(fn) becomes fn, and the
--- entire program runs on one coroutine this file owns and resumes itself. Every
--- yield then lands somewhere that is allowed to yield, and the sentinel
--- trampoline is no longer needed.
+--   1. coroutine.yield inside the pool's own coroutine. The pool enters one
+--      coroutine.wrap and runs everything inside it, so that yield landed on a
+--      thread whose resumer is the wrap trampoline. The client refuses it:
+--      "thread is not yieldable". The whole load died.
+--   2. task.wait on the thread task.spawn handed us. Some executors hand out a
+--      thread that cannot yield at all. Refused.
+--   3. The wrap flattening was installed AFTER __vm.Yy() had run, so the rebind
+--      never reached the pool's captured coroutine.
+--   4. __vm.Yy() itself does work. It is not a constructor that returns a
+--      closure and waits; the interpreter starts inside it, on the caller's
+--      thread. Calling it at the top of this file put the whole run on the main
+--      thread, where nothing may yield.
 --
--- Slicing is still an optimisation, never a requirement. Every yield is pcall'd:
--- the first refusal switches slicing off for good and the pool finishes flat.
--- Slow beats dead.
+-- This version rebinds __vm first, then calls __vm.Yy() INSIDE the driven
+-- coroutine, so every buffer operation - including the ones Yy performs - is on
+-- a coroutine that is allowed to yield. The frame is handed back by RETURNING
+-- from the pump and asking the scheduler for the next one; returning is not
+-- yielding, so a thread that refuses to yield still gets its frame back.
+--
+-- Slicing stays an optimisation, never a requirement. If the scheduler is not
+-- available the pool still finishes, flat.
 --
 --   __TRINITY_SLICE = 0.006   -- starting seconds of work per frame
 --   __TRINITY_NO_YIELD = true -- run the pool flat, no slicing at all
-local __entry = __vm.Yy(__vm, __trinity_pool)
-if type(__entry) ~= "function" then
-    return
-end
 
 local __genv = (type(getgenv) == "function" and getgenv()) or _G
-if not __genv then
-    __entry()
-    return
-end
-if __genv.__TRINITY_NO_YIELD then
-    __entry()
-    return
-end
-
--- buffer is a Roblox library; on an executor that lacks it the pool cannot run
--- at all, so fail here rather than a thousand frames later.
-if type(buffer) ~= "table" then
-    __entry()
-    return
-end
-
--- Never hog more than about two frames, and never let a caller set a slice
--- longer than that: __TRINITY_SLICE = 5 would stall for five seconds before the
--- first check, which is the freeze again with extra steps.
-local CAP = 0.033
-local BASE = math.min(CAP, tonumber(__genv.__TRINITY_SLICE) or 0.006)
-if BASE <= 0 then
-    __entry()
-    return
-end
-local GROW_EVERY = 10      -- seconds between doublings
-
 local clock = os.clock
 local function say(msg)
     -- print as well as warn: warn is hidden in some executor consoles
@@ -46685,16 +46662,28 @@ local function say(msg)
     pcall(function() if type(warn) == "function" then warn(msg) end end)
 end
 
-local yieldOnce =
-    (type(task) == "table" and type(task.wait) == "function" and function() task.wait() end)
-    or (type(wait) == "function" and function() wait(0) end)
-    or function() end
-
-local SENTINEL = {}        -- private; the pool can never yield it by accident
-local slicing = true       -- flipped off for good the first time a yield is refused
 local started = clock()
-local state = { slices = 0, state = "starting", started = started, rebound = 0, base = BASE }
-__genv.__TRINITY_POOL = state
+local state = { slices = 0, state = "starting", started = started, rebound = 0 }
+if __genv then __genv.__TRINITY_POOL = state end
+
+-- buffer is a Roblox library; on an executor that lacks it the pool cannot run
+-- at all, so say so here rather than a thousand frames later.
+if type(buffer) ~= "table" then
+    state.state = "error"
+    state.err = "no buffer library"
+    state.elapsed = clock() - started
+    say("[TRINITY] this executor has no buffer library - the hub cannot decode its pool")
+    return
+end
+
+-- Never hog more than about two frames, and never let a caller set a slice
+-- longer than that: __TRINITY_SLICE = 5 would stall for five seconds before the
+-- first check, which is the freeze again with extra steps.
+local CAP = 0.033
+local BASE = math.min(CAP, tonumber(__genv and __genv.__TRINITY_SLICE) or 0.006)
+local GROW_EVERY = 10      -- seconds between doublings
+local flat = (__genv and __genv.__TRINITY_NO_YIELD) and true or (BASE <= 0)
+state.base = BASE
 
 -- Which buffer functions actually cost time. create/fromstring/tostring/len are
 -- called once each and are cheap; the per-opcode traffic is all in these.
@@ -46706,8 +46695,19 @@ local HOT = {
     "fill", "copy",
 }
 
+local SENTINEL = {}        -- private; the pool can never yield it by accident
+local slicing = not flat
 local counter, last = 0, clock()
 local CHUNK = 256          -- clock() is not free; check it once per 256 calls
+
+-- A refusal is not always permanent. Luau will not let a coroutine yield from
+-- inside a C callback - a string.gsub replacement, a table.sort comparator, a
+-- metamethod invoked from C - so a guard hit in that window is refused even
+-- though the thread is perfectly yieldable either side of it. Give up only
+-- after 16 refusals in a row; between them, skip a few checks so the refusal
+-- itself is cheap.
+local misses = 0
+local skip = 0
 
 local function guard(fn)
     return function(...)
@@ -46715,21 +46715,33 @@ local function guard(fn)
         counter = counter + 1
         if counter >= CHUNK then
             counter = 0
-            local now = clock()
-            local target = BASE
-            local spent = now - started
-            if spent > GROW_EVERY then
-                target = math.min(CAP, BASE * 2 ^ math.floor(spent / GROW_EVERY))
-            end
-            if now - last >= target then
-                last = now
-                state.slices = state.slices + 1
-                -- Yielding from a buffer op is what hands the frame back. If the
-                -- client refuses it, stop trying: the pool carries on flat.
-                if not pcall(coroutine.yield, SENTINEL) then
-                    slicing = false
-                    state.noslice = true
-                    state.reason = "thread is not yieldable - running flat"
+            if skip > 0 then
+                skip = skip - 1
+            else
+                local now = clock()
+                local target = BASE
+                local spent = now - started
+                if spent > GROW_EVERY then
+                    target = math.min(CAP, BASE * 2 ^ math.floor(spent / GROW_EVERY))
+                end
+                if now - last >= target then
+                    last = now
+                    state.slices = state.slices + 1
+                    -- Yield back to the pump, which is a resume/yield pair and
+                    -- always legal where Luau allows a yield at all.
+                    if pcall(coroutine.yield, SENTINEL) then
+                        misses = 0
+                    else
+                        misses = misses + 1
+                        state.refused = (state.refused or 0) + 1
+                        if misses >= 16 then
+                            slicing = false
+                            state.noslice = true
+                            state.reason = "yield refused 16 times - running flat"
+                        else
+                            skip = 8      -- 8 checks = 2048 buffer calls
+                        end
+                    end
                 end
             end
         end
@@ -46748,101 +46760,116 @@ end
 
 -- __vm is the interpreter's own state; every opcode handler reaches the buffer
 -- through it, so rebinding here covers the whole dispatch loop.
-local rebound = 0
-for key, value in pairs(__vm) do
-    if type(key) == "number" and type(value) == "function" then
-        for name, fn in pairs(originals) do
-            if value == fn then
-                __vm[key] = wrapped[name]
-                rebound = rebound + 1
-                break
-            end
-        end
-    end
-end
-
--- coroutine is a readonly library in Luau, so it cannot be patched in place.
--- The pool binds both into __vm at construction time; those bindings are what
--- its calls actually reach.
 --
--- wrap is flattened: the pool's single wrapped coroutine becomes a plain
--- function call, so the whole program runs on the coroutine this file drives.
--- Measured before flattening: one wrap, entered once, never resumed again.
+-- This must happen BEFORE __vm.Yy() is called. Yy is what invokes
+-- coroutine.wrap and captures the result, so a rebind after that point never
+-- reaches the running program.
 local origResume, origWrap = coroutine.resume, coroutine.wrap
 
 local function newWrap(fn)
+    -- Flattened. The pool gets no coroutine of its own; the whole program runs
+    -- on the one this file drives, which is allowed to yield.
     return fn
 end
 
-local function newResume(co, ...)
-    return origResume(co, ...)
-end
-
+local rebound = 0
 for key, value in pairs(__vm) do
     if type(key) == "number" and type(value) == "function" then
-        if value == origWrap then
-            __vm[key] = newWrap
-            rebound = rebound + 1
-        elseif value == origResume then
-            __vm[key] = newResume
+        local swapped = nil
+        for name, fn in pairs(originals) do
+            if value == fn then swapped = wrapped[name] break end
+        end
+        if swapped == nil then
+            if value == origWrap then swapped = newWrap end
+        end
+        if swapped ~= nil then
+            __vm[key] = swapped
             rebound = rebound + 1
         end
     end
 end
-
 state.rebound = rebound
-state.state = "running"
-if not __genv.__TRINITY_QUIET then
-    -- one line so a long decode does not read as a hang; the window itself only
-    -- opens after the pool hands over
-    say("[TRINITY] loading - client stays responsive")
-end
 
--- task.spawn so the yields above are legal. Without it the slice cannot work.
--- The old fallback started a coroutine and resumed it once, which parked the
--- pool forever while the caller believed it was running.
-local canSpawn = type(task) == "table" and type(task.spawn) == "function"
-if not canSpawn then
-    state.state = "flat"
-    state.reason = "no task.spawn"
-    __entry()
-    state.state = "done"
-    state.elapsed = clock() - started
-    return
-end
-
-task.spawn(function()
-    local co = coroutine.create(__entry)
-    local ok, res = true, nil
-
-    while true do
-        ok, res = coroutine.resume(co)
-        if not ok then break end
-        if coroutine.status(co) == "dead" then break end
-        if slicing then
-            -- The frame wait happens here, on the thread task.spawn gave us,
-            -- never inside the pool.
-            if not pcall(yieldOnce) then
-                slicing = false
-                state.noslice = true
-                state.reason = "frame wait refused - running flat"
-            end
-        end
+-- Yy runs inside the coroutine, not here: it is the interpreter's start, and
+-- the interpreter must be somewhere that can yield.
+local co = coroutine.create(function()
+    local entry = __vm.Yy(__vm, __trinity_pool)
+    if type(entry) ~= "function" then
+        error("__vm.Yy returned " .. type(entry) .. ", not a function")
     end
+    return entry()
+end)
 
-    -- `ok and nil or tostring(res)` used to put the pool's return value into
-    -- state.err on success, so a healthy load reported an error.
+local done = false
+local function finish(ok, res)
+    if done then return end
+    done = true
     if ok then
         state.state = "done"
         state.err = nil
     else
         state.state = "error"
         state.err = tostring(res)
+        say("[TRINITY] pool failed: " .. tostring(res))
     end
     state.elapsed = clock() - started
-    if not ok then
-        say("[TRINITY] pool failed: " .. tostring(res))
-    elseif not __genv.__TRINITY_QUIET then
-        say(string.format("[TRINITY] loaded in %.1fs (%d slices)", state.elapsed, state.slices))
+    if ok and not (__genv and __genv.__TRINITY_QUIET) then
+        local how = state.noslice and "flat" or (tostring(state.slices) .. " slices")
+        say(string.format("[TRINITY] loaded in %.1fs (%s)", state.elapsed, how))
     end
-end)
+end
+
+-- No scheduler: drive the coroutine to completion on this thread. That is the
+-- freeze, but it is the only way through, and it beats a dead pool.
+local function runFlat()
+    slicing = false
+    state.noslice = true
+    if not state.reason then state.reason = "no frame scheduler - running flat" end
+    while coroutine.status(co) ~= "dead" do
+        local ok, res = coroutine.resume(co)
+        if not ok then finish(false, res) return end
+    end
+    finish(true)
+end
+
+if flat then
+    runFlat()
+    return
+end
+
+-- Where the next slice is scheduled. Heartbeat:Once is one frame and does not
+-- yield; task.delay is the fallback. Neither needs a yieldable thread.
+local RunService
+pcall(function() RunService = game:GetService("RunService") end)
+
+local pump
+pump = function()
+    local ok, res = coroutine.resume(co)
+    if not ok then finish(false, res) return end
+    if coroutine.status(co) == "dead" then finish(true) return end
+
+    -- Hand the frame back by returning, then ask for the next one.
+    if RunService then
+        if pcall(function() RunService.Heartbeat:Once(pump) end) then return end
+    end
+    if type(task) == "table" and type(task.delay) == "function" then
+        if pcall(function() task.delay(0, pump) end) then return end
+    end
+    if type(task) == "table" and type(task.defer) == "function" then
+        if pcall(function() task.defer(pump) end) then return end
+    end
+    runFlat()
+end
+
+state.state = "running"
+if not (__genv and __genv.__TRINITY_QUIET) then
+    -- one line so a long decode does not read as a hang; the window itself only
+    -- opens after the pool hands over
+    say("[TRINITY] loading - client stays responsive")
+end
+
+if type(task) == "table" and type(task.spawn) == "function" then
+    task.spawn(pump)
+else
+    runFlat()
+end
