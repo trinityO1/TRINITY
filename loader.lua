@@ -151,6 +151,9 @@ if type(state) == "table" then
         " elapsed=", tostring(state.elapsed))
     if state.err then say("pool err :", tostring(state.err)) end
     if state.reason then say("pool why :", tostring(state.reason)) end
+    if state.noslice then
+        say("note     : slicing switched off mid-load - the pool finished flat, so the first boot may take longer than usual")
+    end
 else
     say("pool     : no __TRINITY_POOL - the boot section never ran")
 end

@@ -46712,8 +46712,36 @@ local HOT = {
 local counter, last = 0, clock()
 local CHUNK = 256          -- clock() is not free; check it once per 256 calls
 
+-- Slicing is an optimisation, never a requirement. On an executor where this
+-- thread cannot yield, coroutine.yield raises "thread is not yieldable" and the
+-- old code let that propagate out of the pool, so the whole hub died with
+-- "pool failed". Every yield is guarded now: the first refusal switches slicing
+-- off for good and the pool finishes flat. Slow beats dead.
+local slicing = true
+
+local function sliceOut()
+    if not slicing then return false end
+    local ok
+    if inside > 0 and coroutine.running() ~= outerThread then
+        state.sent = (state.sent or 0) + 1
+        ok = pcall(coroutine.yield, SENTINEL)
+    else
+        state.plain = (state.plain or 0) + 1
+        ok = pcall(yieldOnce)
+    end
+    if not ok then
+        slicing = false
+        inside = 0
+        state.noslice = true
+        state.reason = "thread is not yieldable - running flat"
+        return false
+    end
+    return true
+end
+
 local function guard(fn)
     return function(...)
+        if not slicing then return fn(...) end
         counter = counter + 1
         if counter >= CHUNK then
             counter = 0
@@ -46730,13 +46758,7 @@ local function guard(fn)
                 -- entered once and returns immediately), so the plain frame
                 -- wait is what resumes it. The sentinel path exists only for
                 -- the case where it ever does wrap real work.
-                if inside > 0 and coroutine.running() ~= outerThread then
-                    state.sent = (state.sent or 0) + 1
-                    coroutine.yield(SENTINEL)
-                else
-                    state.plain = (state.plain or 0) + 1
-                    yieldOnce()
-                end
+                sliceOut()
             end
         end
         return fn(...)
@@ -46778,7 +46800,9 @@ local function driveWrap(inner)
         inside = prev + 1
         local a, b, c, d = inner(...)
         while a == SENTINEL do
-            yieldOnce()
+            -- If the frame cannot be handed back, resume straight away: the
+            -- pool continues flat instead of dying on the sentinel.
+            sliceOut()
             a, b, c, d = inner()
         end
         inside = prev
@@ -46795,7 +46819,7 @@ local newResume = function(co, ...)
     inside = prev + 1
     local ok, a, b, c = origResume(co, ...)
     while ok == true and a == SENTINEL do
-        yieldOnce()
+        sliceOut()
         ok, a, b, c = origResume(co)
     end
     inside = prev
@@ -46837,12 +46861,19 @@ if not canSpawn then
 end
 
 task.spawn(function()
-    local ok, err = pcall(__entry)
-    state.state = ok and "done" or "error"
-    state.err = ok and nil or tostring(err)
+    local ok, res = pcall(__entry)
+    -- `ok and nil or tostring(res)` used to put the pool's return value into
+    -- state.err on success, so a healthy load reported an error.
+    if ok then
+        state.state = "done"
+        state.err = nil
+    else
+        state.state = "error"
+        state.err = tostring(res)
+    end
     state.elapsed = clock() - started
     if not ok then
-        say("[TRINITY] pool failed: " .. tostring(err))
+        say("[TRINITY] pool failed: " .. tostring(res))
     elseif not __genv.__TRINITY_QUIET then
         say(string.format("[TRINITY] loaded in %.1fs (%d slices)", state.elapsed, state.slices))
     end
