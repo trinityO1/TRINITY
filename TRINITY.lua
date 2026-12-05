@@ -276,6 +276,48 @@ do
             try(function() genvTbl.http_request = hooked end)
         end
 
+        -- game:HttpGet is a second transport, separate from request(), and the
+        -- hub calls it directly for joiner/room and for the public server list.
+        -- It is a blocking native call: a host that does not answer stalls the
+        -- client with no error and no timeout the caller can see. Answer the
+        -- gate URLs locally; pass everything else to the real one.
+        local realHttpGet
+        pcall(function() realHttpGet = game.HttpGet end)
+
+        local function hookedHttpGet(self, url)
+            local u = tostring(url or "")
+            local okA, payload = pcall(answer, u)
+            if okA and payload then
+                return seal(jsonEncode(payload), APIKEY)
+            end
+            if u:find(MCP, 1, true) then return "{}" end
+            if type(realHttpGet) == "function" then
+                return realHttpGet(self, u)
+            end
+            return "{}"
+        end
+
+        try(function() game.HttpGet = hookedHttpGet end)
+
+        if game.HttpGet ~= hookedHttpGet
+            and type(getrawmetatable) == "function"
+            and type(setreadonly) == "function" then
+            try(function()
+                local mt = getrawmetatable(game)
+                local oldIndex = mt.__index
+                if type(oldIndex) == "function" then
+                    setreadonly(mt, false)
+                    mt.__index = function(self, key, ...)
+                        if key == "HttpGet" and (self == game or self == nil) then
+                            return hookedHttpGet
+                        end
+                        return oldIndex(self, key, ...)
+                    end
+                    setreadonly(mt, true)
+                end
+            end)
+        end
+
         if installed == 0 and not genvTbl then
             warn("TRINITY: no transport slot accepted the gate hook (gate closed)")
         end

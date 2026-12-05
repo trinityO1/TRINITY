@@ -105,10 +105,36 @@ if type(chunk) ~= "function" then
 end
 say("compile  : ok")
 
+-- Watchdog. If this keeps printing while the hub runs, the main thread is
+-- alive and the load is progressing - slow is not frozen. If it goes silent,
+-- the main thread is genuinely blocked, and the last tick names the stage.
+local finished = false
+if type(task) == "table" and type(task.spawn) == "function" then
+    pcall(function()
+        task.spawn(function()
+            local t0 = os.clock()
+            local lastSlices, still = -1, 0
+            while not finished do
+                pcall(function() task.wait(2) end)
+                local st = genv.__TRINITY_POOL
+                local s = tonumber(st and st.slices) or 0
+                if s == lastSlices then still = still + 1 else still = 0 end
+                lastSlices = s
+                say(string.format("tick     : %5.1fs  state=%s  slices=%d  idle=%ds",
+                    os.clock() - t0, tostring(st and st.state), s, still * 2))
+                if still == 15 then
+                    say("tick     : no progress for 30s - main thread is blocked here")
+                end
+            end
+        end)
+    end)
+end
+
 -- 4. run -------------------------------------------------------------------
 -- pcall, so a payload error is reported here instead of vanishing into the
 -- executor's error log.
 local okRun, rerr = pcall(chunk)
+finished = true
 if not okRun then
     stop("run", tostring(rerr))
     return
